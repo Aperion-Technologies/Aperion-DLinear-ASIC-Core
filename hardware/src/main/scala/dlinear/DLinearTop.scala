@@ -4,9 +4,7 @@ package dlinear
 import chisel3._
 import chisel3.util._
 
-/**
- * Configuration interface for pre-session weight loading.
- */
+
 class ConfigInterface(windowSize: Int, weightBits: Int) extends Bundle {
   val addr = Input(UInt(log2Ceil(windowSize).W))
   val data = Input(SInt(weightBits.W))
@@ -14,39 +12,12 @@ class ConfigInterface(windowSize: Int, weightBits: Int) extends Bundle {
   val weightSel = Input(Bool())  // 0 = trend, 1 = seasonal
 }
 
-/**
- * Status signals for monitoring.
- */
+
 class StatusInterface extends Bundle {
   val ready = Output(Bool())         // Pipeline filled, can produce outputs
   val weightsLoaded = Output(Bool()) // Weights have been written
 }
 
-/**
- * Top-level DLinear ASIC module.
- *
- * Architecture (per CLAUDE.md):
- * 1. Decomposition: MovingAverageUnit splits input into Trend and Seasonal
- * 2. Linear Projection: Two ParallelMAC units with pipelined adder trees
- * 3. Output Fusion: SaturatingAdder combines predictions
- *
- * Pipeline Stages:
- * - Stage 1: Input registration + Decomposition (1 cycle)
- * - Stage 2: MAC multiplication (1 cycle)
- * - Stage 3: MAC adder tree (pipelineStages cycles)
- * - Stage 4: Saturation + Output fusion (1 cycle)
- *
- * Total latency after fill: macPipelineStages + 3 cycles
- *
- * Per Rule #3 (100% Determinism): Latency is constant regardless of data values.
- * Per Rule #2 (Fully Unrolled): 128 parallel multipliers (64 trend + 64 seasonal).
- *
- * @param windowSize Input window size (must be power of 2)
- * @param dataBits Bit width for activations
- * @param weightBits Bit width for weights
- * @param accBits Bit width for accumulator
- * @param macPipelineStages Pipeline stages in MAC adder tree
- */
 class DLinearTop(
   windowSize: Int = Config.WindowSize,
   dataBits: Int = Config.ActivationBits,
@@ -72,28 +43,16 @@ class DLinearTop(
     val status = new StatusInterface
   })
 
-  // =========================================================================
-  // Track if weights have ever been loaded
-  // =========================================================================
-
   val weightsLoadedReg = RegInit(false.B)
   when(io.configMode && io.config.writeEn) {
     weightsLoadedReg := true.B
   }
   io.status.weightsLoaded := weightsLoadedReg
 
-  // =========================================================================
-  // Stage 1: Decomposition (Moving Average)
-  // =========================================================================
-
   val decomp = Module(new MovingAverageUnit(windowSize, dataBits))
   decomp.io.in := io.dataIn
   decomp.io.valid := io.dataValid && !io.configMode
 
-  // =========================================================================
-  // Input Window Buffer
-  // Store trend and seasonal values for parallel MAC access
-  // =========================================================================
 
   val trendWindow = Reg(Vec(windowSize, SInt(dataBits.W)))
   val seasWindow = Reg(Vec(windowSize, SInt(dataBits.W)))
@@ -113,11 +72,6 @@ class DLinearTop(
       windowFillCount := windowFillCount + 1.U
     }
   }
-
-  // =========================================================================
-  // Stage 2-3: Linear Projection (Deep Pipeline)
-  // Using LinearLayer for optimized timing (per stage_8.md)
-  // =========================================================================
 
   val trendLayer = Module(new LinearLayer(windowSize, dataBits, accBits))
   val seasLayer = Module(new LinearLayer(windowSize, dataBits, accBits))
